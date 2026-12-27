@@ -6,7 +6,17 @@ export function session(mobile:boolean,status:(s:string)=>void,read:(a:Angles)=>
 	let api:Bridge|undefined, pc:RTCPeerConnection|undefined, channel:RTCDataChannel|undefined;
 	let peer='', config:RTCConfiguration={}, disposed=false, active=false;
 	let signals=Promise.resolve();
+	let awakeRequested=false;
+	function keepAwake(enabled:boolean){
+		if(!mobile||!api||awakeRequested===enabled)return;
+		awakeRequested=enabled;
+		// Ember restores the lock on visibility changes. Older bridges may reject the request.
+		void api.screen.keepAwake(enabled).then(state=>{
+			if(enabled&&!state.supported)console.info('Ember screen wake lock unavailable');
+		}).catch(error=>console.warn('Screen wake lock request failed',error));
+	}
 	function clear(){
+		if(!disposed)keepAwake(false);
 		const old=pc;
 		pc=undefined;
 		channel?.close();
@@ -61,7 +71,7 @@ export function session(mobile:boolean,status:(s:string)=>void,read:(a:Angles)=>
 		}
 		if(from!==peer||!pc)return;
 		const p=pc;
-		if(data.type==='busy'&&mobile)status('이미 다른 기기가 연결되어 있습니다');
+		if(data.type==='busy'&&mobile){clear();status('이미 다른 기기가 연결되어 있습니다');return}
 		if(data.type==='ice')await p.addIceCandidate(data.candidate);
 		if(data.type===(mobile?'offer':'answer')){
 			await p.setRemoteDescription(data.description);
@@ -109,6 +119,7 @@ export function session(mobile:boolean,status:(s:string)=>void,read:(a:Angles)=>
 			config=room.rtcConfiguration;
 			active=true;
 			if(mobile){
+				keepAwake(true);
 				create(room.hostId);
 				api.send(peer,{type:'gyro-join'});
 			}else return room.joinUrls[0] as string;
