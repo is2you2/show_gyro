@@ -1,6 +1,6 @@
 <script lang="ts">
 	import {onMount} from 'svelte';
-	import {Smartphone,RotateCcw,Grid3x3,Maximize,Minimize,Mouse,Activity,X,Copy,Check} from 'lucide-svelte';
+	import {Camera,Smartphone,RotateCcw,Grid3x3,Maximize,Minimize,Mouse,Activity,X,Copy,Check} from 'lucide-svelte';
 	import QRCode from 'qrcode';
 	import logo from '#lib/assets/favicon.svg';
 	import {createScene} from '#lib/scene.ts';
@@ -54,8 +54,22 @@
 		try{await navigator.clipboard.writeText(invite);copied=true;setTimeout(()=>copied=false,1600)}
 		catch{error='아래 링크를 길게 눌러 복사해 주세요.'}
 	}
+	let cameraMode=$state(false), panel=$state(false);
+	let view=$state([0,0,0]);
+	const faces:[string,number,number][]=[
+		['앞면',0,0],['뒷면',180,0],['윗면',0,90],['아랫면',0,-90],['왼쪽',90,0],['오른쪽',-90,0]
+	];
+	function setView(values:number[],base?:'device'|'world'){
+		view=values;
+		scene?.camera(view[0],view[1],view[2],base);
+	}
+	function wrap(n:number){return Math.round(n-360*Math.floor((n+180)/360))}
 	function drag(e:PointerEvent){
-		if(live||!canvas.hasPointerCapture(e.pointerId))return;
+		if(!canvas.hasPointerCapture(e.pointerId))return;
+		if(live||cameraMode){
+			setView([wrap(view[0]+e.movementX),wrap(view[1]+e.movementY),view[2]]);
+			return;
+		}
 		const [a,b,g]=angles;
 		update([a,(b-e.movementY*.45)%360,(g+e.movementX*.45)%360,0]);
 	}
@@ -97,7 +111,7 @@
 		{#if grid}<div class="floor"></div>{/if}
 		<div class="shadow"></div>
 	{/if}
-	<canvas hidden={mobile} bind:this={canvas} class={{live}} onpointerdown={e=>canvas.setPointerCapture(e.pointerId)} onpointermove={drag}></canvas>
+	<canvas hidden={mobile} bind:this={canvas} onpointerdown={e=>canvas.setPointerCapture(e.pointerId)} onpointermove={drag}></canvas>
 	{#if graphicsError}<p class="warning">캔버스를 초기화할 수 없습니다.</p>{/if}
 	<section>
 		<h3><Activity size={17} color="#ac92ff"/> 방향 데이터 <small>{hz} Hz</small></h3>
@@ -118,7 +132,36 @@
 		<div class="axes" aria-hidden="true">
 			{#each ['X','Y','Z'] as axis,i}<span style:--color={colors[i]}>{axis}</span>{/each}
 		</div>
-		<div class="hint">{#if live}{message}{:else}<Mouse size={16}/>드래그하여 회전{/if}</div>
+		<div class="hint">{#if live}{message} · 드래그로 카메라 회전{:else}<Mouse size={16}/>드래그하여 {cameraMode?'카메라':'기기'} 회전{/if}</div>
+		<aside>
+			<button class="camera" aria-expanded={panel} onclick={()=>{panel=!panel;if(panel)cameraMode=true}}>
+				<Camera size={17}/> 카메라 {#if panel}<X size={15}/>{/if}
+			</button>
+			{#if panel}
+				<div class="controls">
+					{#if !live}
+						<div class="modes">
+							<button aria-pressed={!cameraMode} onclick={()=>cameraMode=false}>기기 회전</button>
+							<button aria-pressed={cameraMode} onclick={()=>cameraMode=true}>카메라 회전</button>
+						</div>
+					{/if}
+					<h4>현재 자세에서 바라볼 면</h4>
+					<div class="faces">
+						{#each faces as [name,yaw,pitch]}
+							<button onclick={()=>setView([yaw,pitch,0],'device')}>{name}</button>
+						{/each}
+					</div>
+					{#each ['좌우','상하','기울기'] as name,i}
+						<label>{name}
+							<input type="range" min="-180" max="180" value={view[i]}
+								oninput={e=>setView(view.map((v,j)=>i===j?e.currentTarget.valueAsNumber:v))}/>
+							<output>{view[i]}°</output>
+						</label>
+					{/each}
+					<button class="reset" onclick={()=>setView([0,0,0],'world')}><RotateCcw size={14}/> 카메라 초기화</button>
+				</div>
+			{/if}
+		</aside>
 		<nav>
 			<button title="격자 표시" aria-label="격자 표시" aria-pressed={grid} onclick={()=>grid=!grid}><Grid3x3 size={19}/></button>
 			<button title={live?'현재 자세를 기준으로 설정':'회전 초기화'} aria-label={live?'현재 자세를 기준으로 설정':'회전 초기화'} onclick={()=>{if(live)scene?.calibrate();else{history=[];update([...initial])}}}><RotateCcw size={19}/></button>
@@ -162,7 +205,7 @@
 	.shadow{left:50%;top:83%;width:min(42vh,70vw);height:8%;transform:translate(-50%,-50%);background:radial-gradient(ellipse,#03030bcc,transparent 70%);filter:blur(6px)}
 	canvas{width:100%;height:95%;touch-action:none;cursor:grab}
 	canvas:active{cursor:grabbing}
-	canvas.live{cursor:default}
+
 	section,nav,dialog{background:#161722e8;border:1px solid #ffffff18;border-radius:16px;box-shadow:0 10px 30px #0002}
 	section{top:4.6%;left:3%;padding:0 20px 10px;width:282px;pointer-events:none}
 	h3{font-size:14px;margin:0 0 7px;gap:9px;height:55px;border-bottom:1px solid #ffffff14}
@@ -193,6 +236,18 @@
 	p{color:#c4c5d3;line-height:1.7;word-break:keep-all}
 	.mobile{display:flex;align-items:center;justify-content:center;flex-direction:column;gap:18px;padding:20px;text-align:center;overflow:auto}
 	.mobile section{position:static;width:min(340px,100%)}
+	aside{position:absolute;right:3%;top:4.6%;z-index:1;max-height:90%;overflow:auto}
+	.camera,.controls{background:#181925;border:1px solid #ffffff20;border-radius:12px;margin-left:auto}
+	.camera[aria-expanded=true],.modes button[aria-pressed=true]{background:#39305d;color:#c9baff}
+	.controls{margin-top:7px;padding:14px;width:min(270px,94vw)}
+	.controls button{font-size:13px;padding:9px}
+	.faces,.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:5px;margin-bottom:12px}
+	.modes{grid-template-columns:1fr 1fr}
+	h4{font-size:13px;margin:6px 0 10px;color:#c5c6d4}
+	label{display:grid;grid-template-columns:42px 1fr 44px;align-items:center;font-size:13px;height:34px}
+	input{width:100%;accent-color:#a48bff}
+	output{text-align:right;font:13px monospace}
+	.reset{margin-top:10px;width:100%}
 	@media(max-width:900px) and (orientation:landscape){
 		section{transform:scale(.77);transform-origin:top left}
 		.mobile section{transform:none}
@@ -206,6 +261,7 @@
 		main{height:calc(100dvh - 60px)}
 	}
 	@media(orientation:portrait){
+		aside{top:calc(3% + 82px);max-height:calc(95% - 82px)}
 		main:not(.mobile) section{display:flex;width:94%;padding:12px 0;top:3%;justify-content:space-evenly}
 		main:not(.mobile) :is(h3,svg){display:none}
 		main:not(.mobile) .row{display:grid;grid-template-columns:auto auto;gap:4px;font-size:12px}

@@ -46,12 +46,14 @@ export function createScene(canvas:HTMLCanvasElement){
 	const screen=wallpaper();
 	const target=new T.Quaternion(), current=new T.Quaternion();
 	const reference=new T.Quaternion();
+	const view=new T.Quaternion(), anchor=new T.Quaternion(), projected=new T.Quaternion();
 	const matrix=new T.Matrix4();
 	let frame=0;
 	function draw(){
 		frame=0;
 		current.slerp(target,.35);
-		const m=matrix.makeRotationFromQuaternion(current).elements;
+		if(current.angleTo(target)<=.0001)current.copy(target);
+		const m=matrix.makeRotationFromQuaternion(projected.multiplyQuaternions(view,current)).elements;
 		const w=canvas.width,h=canvas.height,s=Math.min(h/580,w/440);
 		ctx.resetTransform();
 		ctx.clearRect(0,0,w,h);
@@ -111,7 +113,7 @@ export function createScene(canvas:HTMLCanvasElement){
 				ctx.beginPath();ctx.arc(50,y,12,0,Math.PI*2);ctx.fillStyle='#33324a';ctx.fill();
 			}
 		}
-		if(current.angleTo(target)>.0001)update();
+		if(!current.equals(target))update();
 	}
 	function update(){if(!frame)frame=requestAnimationFrame(draw)}
 	const observer=new ResizeObserver(()=>{
@@ -129,6 +131,14 @@ export function createScene(canvas:HTMLCanvasElement){
 			if(initial)reference.identity();
 			target.premultiply(reference);
 			if(initial)current.copy(target);
+			update();
+		},
+		camera(yaw:number,pitch:number,roll:number,base?:'device'|'world'){
+			// Snapshot the pose once so subsequent sensor motion stays visible.
+			if(base==='device')anchor.copy(target).invert();
+			if(base==='world')anchor.identity();
+			const rad=Math.PI/180;
+			view.setFromEuler(new T.Euler(pitch*rad,yaw*rad,roll*rad,'ZXY')).multiply(anchor);
 			update();
 		},
 		calibrate(){
